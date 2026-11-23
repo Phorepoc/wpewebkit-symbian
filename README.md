@@ -50,8 +50,5 @@ For an ARM board, that's `phe component build -b myboard -arch arm phebrctl_arm`
 
 ## License
 
-Our files are BSD-2-Clause, the license WebKit asks for in new port files. WebKit itself is LGPL-2.1 and BSD-2-Clause,
-and it's kept in its own libraries so you can relink it. The other libraries keep their own licenses, which `NOTICE`
-lists.
-
-Contributions are welcome under the same terms. Add your name to `AUTHORS` in your first pull request.
+This repository is under WebKit's licence for new port files (BSD-2-Clause), as port work on WebKit. WebKit itself is LGPL-2.1 and BSD-2-Clause, and it's kept in its own libraries so you can relink it. The other libraries keep their own licenses, which `NOTICE` lists.
+Files adapted from other projects keep their authors' copyright (see `AUTHORS` and `NOTICE`). Contributions are under the same terms. Add your name to `AUTHORS` in your first pull request.
