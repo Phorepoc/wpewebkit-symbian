@@ -4,10 +4,10 @@ This is a modern [WebKit](https://webkit.org) running on Phorepoc OS. It's WPE W
 JavaScript and TLS 1.3, sitting behind the browser control API Symbian apps have used since 2010. Apps that show web
 content, like Messaging's HTML viewer or Help, keep working unchanged and draw with the new engine.
 
-The engine is ready to embed, but the new browser app on top of it hasn't been designed yet. We're not bringing the 2010
+The engine is ready to embed, but the new browser app on top of it hasn't been designed yet. Phorepoc is not bringing the 2010
 browser's interface forward.
 
-We don't keep a copy of WebKit here. The recipes download the release named in `webkit.lock` and the libraries it
+This repository does not keep a copy of WebKit. The recipes download the release named in `webkit.lock` and the libraries it
 needs, check each one against its SHA-256, and build them for Phorepoc OS. This repository holds the port itself and the
 recipes.
 

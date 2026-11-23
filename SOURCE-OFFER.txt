@@ -19,12 +19,12 @@ it from:
   1. The unmodified upstream sources, each pinned by SHA-256 in sources.lock and webkit.lock of the repository below
      (WPE WebKit 2.54.1 from https://wpewebkit.org/releases/, WebKit's curl backend from the same tag of
      https://github.com/WebKit/WebKit, and every library listed above).
-  2. Our changes to them, our own files, and the scripts that fetch, patch, build and package the engine:
+  2. Phorepoc's changes to them, Phorepoc's own files, and the scripts that fetch, patch, build and package the engine:
        https://github.com/Phorepoc/wpewebkit-symbian   (the release tag of this package)
      with the toolchain images and build tools in https://github.com/Phorepoc/toolchain and https://github.com/Phorepoc/pdk.
 
 Written offer: if the links above are no longer available, send a request to the address given on the Phorepoc
-organisation page https://github.com/Phorepoc and we will send you the corresponding source on a medium of your choice
+organisation page https://github.com/Phorepoc and Phorepoc will send you the corresponding source on a medium of your choice
 for the cost of the medium.
 
 WebKit is a trademark of Apple Inc. and is used here only to name the software.
