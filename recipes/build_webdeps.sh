@@ -83,12 +83,12 @@ b_libjpegturbo() {
     && ninja -C $B -j$J jpeg-static >> $LOG/libjpegturbo.log 2>&1 || return 1
   cp $B/libjpeg.a $P/lib/libjpeg.a && cp $B/jconfig.h $S/jpeglib.h $S/jmorecfg.h $S/jerror.h $P/include/
 }
-# OpenSSL 3.5.4 : WebCrypto's backend (USE(OPENSSL), the PlayStation port's path) and the browser curl's TLS.
+# OpenSSL 3.5.9 : WebCrypto's backend (USE(OPENSSL), the PlayStation port's path) and the browser curl's TLS.
 # no-quic: the QUIC stack needs socketpair, which Open C lacks (the browser speaks TLS over TCP through curl).
 # linux-x32 target with the pure Open C compiler, no asm/threads-free features/modules/engines; entropy = the kernel CSPRNG (openssl_patch.py)
 b_openssl() {
-  local S=$V/wd/openssl-3.5.4
-  unpack openssl openssl-3.5.4
+  local S=$V/wd/openssl-3.5.9
+  unpack openssl openssl-3.5.9
   python3 $HERE/openssl_patch.py $S || return 1
   cd $S
   [ -f Makefile ] || CC=$W/bin/pp-gcc AR=${CROSS}ar RANLIB=${CROSS}ranlib ./Configure $OSSL_TARGET no-asm no-shared no-dso no-async no-engine no-module \

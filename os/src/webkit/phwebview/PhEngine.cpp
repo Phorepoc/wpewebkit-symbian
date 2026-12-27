@@ -76,6 +76,7 @@
 #include <WebCore/MemoryCache.h>
 #include <WebCore/MemoryRelease.h>
 #include <WebCore/Page.h>
+#include <WebCore/PhTrustSymbian.h>
 #include <WebCore/ProcessIdentifier.h>
 #include <WebCore/PageConfiguration.h>
 #include <WebCore/ScriptController.h>
@@ -173,6 +174,9 @@ struct Shared {
     unsigned short str[10][kStrMax];
     int strLen[10] { };
     PhViewState state { };
+    PhConnectionInfo connection { };
+    unsigned char* certs { nullptr };   // certCount * (int length, int error, DER); allocated and freed by the engine thread (setConnection)
+    int certsSize { 0 };
     unsigned* front { nullptr };   // allocated and freed by the UI thread (ph_eng_view_create / _resize / _destroy)
     int fw { 0 }, fh { 0 };
     bool hasPixels { false };
@@ -242,6 +246,41 @@ void setStr(int view, int which, const String& value)
         s.strLen[which] = static_cast<int>(value.length());   // the full length (a caller may see > its buffer)
     }
     pthread_mutex_unlock(&gLock);
+}
+
+// the connection of the page now shown (or refused). Engine thread.
+void setConnection(int view, int security, const PhConnection& connection, const Vector<PhCertificate>& certificates)
+{
+    static_assert(static_cast<int>(PhCertificateError::NoIssuer) == PH_CERT_NO_ISSUER && static_cast<int>(PhCertificateError::Expired) == PH_CERT_EXPIRED
+        && static_cast<int>(PhCertificateError::WrongHost) == PH_CERT_WRONG_HOST);
+    PhConnectionInfo info { };
+    info.security = security;
+    snprintf(info.protocol, sizeof info.protocol, "%s", connection.protocol.utf8().data());
+    snprintf(info.cipher, sizeof info.cipher, "%s", connection.cipher.utf8().data());
+    size_t size = 0;
+    for (auto& c : certificates)
+        size += 2 * sizeof(int) + c.der.size();
+    unsigned char* certs = size ? static_cast<unsigned char*>(malloc(size)) : nullptr;
+    if (certs) {
+        unsigned char* at = certs;
+        for (auto& c : certificates) {
+            int head[2] = { static_cast<int>(c.der.size()), static_cast<int>(c.error) };
+            memcpy(at, head, sizeof head);
+            memcpy(at + sizeof head, c.der.span().data(), c.der.size());
+            at += sizeof head + c.der.size();
+        }
+        info.certCount = static_cast<int>(certificates.size());
+    }
+    unsigned char* old = certs;
+    pthread_mutex_lock(&gLock);
+    auto it = gShared.find(view);
+    if (it != gShared.end()) {
+        old = std::exchange(it->second->certs, certs);
+        it->second->certsSize = certs ? static_cast<int>(size) : 0;
+        it->second->connection = info;
+    }
+    pthread_mutex_unlock(&gLock);
+    free(old);
 }
 
 String fromU16(const unsigned short* p, int n)
@@ -683,6 +722,11 @@ private:
             v->loading = false;
             v->failed = true;
         }
+        // the certificates the connection was refused for: the frontend can show them beside the error
+        if (auto refused = phTakeRefused(error.failingURL()); !refused.isEmpty()) {
+            setConnection(m_view, PH_SEC_BROKEN, { }, refused);
+            post(m_view, PH_EV_SECURITY, PH_SEC_BROKEN);
+        }
         setStr(m_view, PH_STR_ERROR, error.localizedDescription());
         ph_serialf("phengine: load failed: %d %s", error.errorCode(), error.localizedDescription().utf8().data());
         post(m_view, PH_EV_FAILED, error.errorCode(), error.isTimeout() ? 0 : 1);
@@ -940,6 +984,7 @@ void destroyView(int id)
         delete v;
         break;
     }
+    setConnection(id, PH_SEC_NONE, { }, { });   // its memory is this thread's
     pthread_mutex_lock(&gLock);
     auto it = gShared.find(id);
     if (it != gShared.end())
@@ -1314,6 +1359,12 @@ void resizeView(PhView& v, int w, int h)
 
 void selectAccessPoint(const std::string& name)
 {
+    if (name.empty()) {
+        // without a default interface the next socket would start a connection of its own and wait for it forever; switched off,
+        // sockets fail at once and the load reports it
+        ph_serialf("phengine: no network -> %d", unsetdefaultif());
+        return;
+    }
     struct ifreq ifr;
     memset(&ifr, 0, sizeof ifr);
     strncpy(ifr.ifr_name, name.c_str(), sizeof ifr.ifr_name - 1);
@@ -1405,6 +1456,14 @@ void trackView(PhView& v)
             }
             v.failed = false;
             setStr(v.id, PH_STR_URL, url);
+            {
+                // a failed TLS handshake is a failed load: a committed https page has a verified server
+                bool https = active->url().protocolIs("https"_s);
+                Vector<PhCertificate> certificates;
+                if (auto& info = active->response().certificateInfo(); https && info)
+                    certificates = phCertificates(*info, false);
+                setConnection(v.id, https ? PH_SEC_SECURE : PH_SEC_NONE, https ? phConnectionOf(active->url()) : PhConnection { }, certificates);
+            }
             v.lastTitle = String();
             v.sentLayout = false;
             v.viewportDirty = true;
@@ -1777,6 +1836,45 @@ int ph_eng_get_str(int view, int which, unsigned short* buf, int cap)
     return len;
 }
 
+int ph_eng_get_connection(int view, PhConnectionInfo* out)
+{
+    int r = -1;
+    memset(out, 0, sizeof *out);
+    pthread_mutex_lock(&gLock);
+    auto it = gShared.find(view);
+    if (it != gShared.end()) {
+        *out = it->second->connection;
+        r = 0;
+    }
+    pthread_mutex_unlock(&gLock);
+    return r;
+}
+
+int ph_eng_get_certificate(int view, int index, unsigned char* der, int cap, int* error)
+{
+    int len = 0;
+    pthread_mutex_lock(&gLock);
+    auto it = gShared.find(view);
+    if (it != gShared.end() && index >= 0 && index < it->second->connection.certCount) {
+        const unsigned char* at = it->second->certs;
+        int head[2];
+        for (int i = 0; ; ++i) {
+            memcpy(head, at, sizeof head);
+            at += sizeof head;
+            if (i == index)
+                break;
+            at += head[0];
+        }
+        len = head[0];
+        if (error)
+            *error = head[1];
+        if (der && len <= cap)
+            memcpy(der, at, len);
+    }
+    pthread_mutex_unlock(&gLock);
+    return len;
+}
+
 int ph_eng_lock_pixels(int view, const unsigned int** px, int* width, int* height, int* strideBytes)
 {
     pthread_mutex_lock(&gLock);
@@ -1799,6 +1897,14 @@ int ph_eng_running(void) { return gRunning; }
 
 void ph_eng_quit(void) { gQuit = 1; }
 
+static PhTrustSerial gTrustSerial;
+static PhTrustChanges gTrustChanges;
+void ph_eng_set_trust(int (*serial)(void), int (*changes)(void (*)(void*, const unsigned char*, int), void*, int*))
+{
+    gTrustSerial = serial;
+    gTrustChanges = changes;
+}
+
 int ph_eng_main(PhEngNotify notify, void* ctx)
 {
     gNotify = notify;
@@ -1814,6 +1920,7 @@ int ph_eng_main(PhEngNotify notify, void* ctx)
     setenv("WEBKIT_CURL_MAX_TOTAL_CONNECTIONS", "256", 0);
     JSC::initialize();
     WTF::initializeMainThread();
+    phTrustSource(gTrustSerial, gTrustChanges);
     Phorepoc::PhPlatformStrategies::initialize();
     WebCore::Process::setIdentifier(WebCore::Process::generateIdentifier());
     gRunning = 1;

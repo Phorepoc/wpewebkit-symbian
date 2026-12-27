@@ -57,7 +57,7 @@ CURL_GIT=${CURL_GIT:-$DL/webkit-git/Source/WebCore/platform/network/curl}; NC=$S
 [ -d $CURL_GIT ] || { echo "no $CURL_GIT (recipes/fetch_sources.sh fetches the curl backend of the pinned WebKit tag)"; exit 1; }
 # pristine copies: a file patch.py edits is copied only while absent (re-copying would undo the edit -> a fresh mtime every run)
 for f in $CURL_GIT/*; do [ -f $NC/$(basename $f) ] || cpc $f $NC/$(basename $f); done
-for f in OpenSSLHelperMbedTLS.cpp CurlSSLVerifierMbedTLS.cpp CertificateInfoCurlMbedTLS.cpp CurlSSLHandleSymbian.cpp ResourceHandleSymbian.cpp; do cpc $D/webcore/$f $NC/$f; done
+for f in OpenSSLHelperMbedTLS.cpp CurlSSLVerifierMbedTLS.cpp CertificateInfoCurlMbedTLS.cpp CurlSSLHandleSymbian.cpp ResourceHandleSymbian.cpp PhTrustSymbian.cpp PhTrustSymbian.h; do cpc $D/webcore/$f $NC/$f; done
 cpc $D/webcore/CryptoDigestMbedTLS.cpp $SRC/Source/WebCore/PAL/pal/crypto/mbedtls/CryptoDigestMbedTLS.cpp
 python3 $HERE/patch.py $SRC || exit 1
 exit 0

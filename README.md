@@ -41,7 +41,8 @@ For an ARM board, that's `phe component build -b myboard -arch arm phebrctl_arm`
 - `os/src/webkit/port/` is the port's build setup. JavaScriptCore runs with a JIT on ARM and an interpreter on
   the PC, and pages are drawn by Skia on the CPU.
 - `os/src/webkit/symbian/` and `platform-symbian/` connect WebKit to the system's memory, fonts, file types and clipboard.
-- `os/src/webkit/webcore/` loads pages over curl, using the certificates in the ROM.
+- `os/src/webkit/webcore/` loads pages over curl. It trusts the certificates in the ROM, with the changes made under
+  Certificate management in the Control Panel, and hands the certificates of a page to the browser.
 - `os/src/webkit/phwebview/` runs the engine in its own thread inside the app, and `os/src/phebrctl/` puts the 2010
   browser control API in front of it.
 - `recipes/` downloads and builds WebKit and the libraries it needs, including ICU, FreeType, HarfBuzz, SQLite,

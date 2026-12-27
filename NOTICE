@@ -26,7 +26,7 @@ Not part of this repository, fetched and built at build time (sources.lock), eac
 
 - ICU 74.2: Unicode License v3 (ICU-Unicode-3.0.txt)
 - curl 8.10.1: the curl licence (curl.txt)
-- OpenSSL 3.5.4: Apache-2.0 (OpenSSL-Apache-2.0.txt); WebCrypto and curl's TLS
+- OpenSSL 3.5.9: Apache-2.0 (OpenSSL-Apache-2.0.txt); WebCrypto and curl's TLS
 - SQLite 3.47.2: public domain (SQLite-public-domain.txt)
 - libxml2 2.13.5 and libxslt 1.1.42: MIT (libxml2-libxslt-MIT.txt)
 - libwebp 1.4.0: BSD 3-clause (libwebp-BSD-3-Clause.txt)

@@ -12,17 +12,12 @@
 #include <e32hal.h>
 #include <es_sock.h>
 #include <es_enum.h>
-#ifdef __arm__
-#include <commdb.h>
-#include <cdbcols.h>
-#include <commdbconnpref.h>
-#include <f32file.h>
-#endif
 #include <centralrepository.h>
 #include <ecom/implementationproxy.h>
 #include <string.h>
 #include <phorepoc/phewebengine_ecom.h>
 #include "PhEngineApi.h"
+#include "phtrust.h"
 
 namespace
 {
@@ -32,7 +27,7 @@ PheNotify gNotify = NULL;
 void* gNotifyCtx = NULL;
 RThread gEngine;
 TBool gEngineStarted = EFalse;
-TBool gNetDone = EFalse;
+TBool gNetGiven = EFalse;
 
 // The threads of this process that ran before the engine started. Every later one is the engine's (phengine and the WTF
 // threads it creates: Web Workers, the GC, timers), and runs code of this DLL: they are stopped before it unloads, or they
@@ -130,186 +125,103 @@ void Narrow(const TDesC& aSrc, TDes8& aDst)
         aDst.Append(aSrc[i] < 0x80 ? (TUint8)aSrc[i] : '?');
     }
 
-// BrowserNG's connection manager gave no connection (NetworkConnectionNeededL left: on the phone the access point is
-// brought up by someone else, e.g. wlanjoin, or by the system's default-connection logic). Name the interface of an
-// already running connection instead of the x86 fallback: enumerate the comms connections, attach to the first one and
-// read its IAP name (the Open C interface name curl needs for setdefaultif). The attached RConnection (and its socket
-// server session) is kept for the process lifetime, which also keeps the interface from being closed under the engine.
+// The engine holds a connection of its own for as long as it runs (setdefaultif only names the interface: the network layer
+// closes a connection when its last socket is gone, and the next page then does not find it).
 RSocketServ gSockServ;
 RConnection gAttached;
 TBool gAttachedOpen = EFalse;
 
-#ifdef __arm__
-// Nothing is up (the phone has no default access point for the browser and the system brings none up on its own): start the
-// WLAN IAP the way wlanjoin does -- RConnection::Start with a TCommDbConnPref naming the IAP id, no dialog -- and keep the
-// connection for the process lifetime. Which IAP: C:/data/phweb_iap.txt (as phwebtest), else the stored "ASUS", else the
-// first IAP on the LAN bearer. Blocks the calling (UI) thread until the join/DHCP finished or 90 s passed.
-TBool StartWlanIapL(TDes8& aName)
+// Starts the system's default connection, as every program does, and waits at most a minute (joining a wireless network takes a
+// while). gAttached is open; it is closed when this fails.
+TInt StartDefaultConnection()
     {
-    TBuf<64> want;
-    {
-    RFs fs;
-    if (fs.Connect() == KErrNone)
-        {
-        RFile f;
-        if (f.Open(fs, _L("C:\\data\\phweb_iap.txt"), EFileRead) == KErrNone)
-            {
-            TBuf8<64> b;
-            if (f.Read(b) == KErrNone)
-                {
-                TInt n = b.Locate('\r');
-                if (n < 0) n = b.Locate('\n');
-                if (n >= 0) b.SetLength(n);
-                want.Copy(b);
-                }
-            f.Close();
-            }
-        fs.Close();
-        }
-    }
-    if (want.Length() == 0)
-        want = _L("ASUS");
-    CCommsDatabase* db = CCommsDatabase::NewL();
-    CleanupStack::PushL(db);
-    TUint32 iap = 0;
-    TBuf<64> iapName;
-    CCommsDbTableView* v = db->OpenViewMatchingTextLC(TPtrC(IAP), TPtrC(COMMDB_NAME), want);
-    if (v->GotoFirstRecord() == KErrNone)
-        {
-        v->ReadUintL(TPtrC(COMMDB_ID), iap);
-        iapName = want;
-        }
-    CleanupStack::PopAndDestroy(v);
-    if (!iap)
-        {
-        v = db->OpenViewMatchingTextLC(TPtrC(IAP), TPtrC(IAP_BEARER_TYPE), _L("LANBearer"));
-        if (v->GotoFirstRecord() == KErrNone)
-            {
-            v->ReadUintL(TPtrC(COMMDB_ID), iap);
-            v->ReadTextL(TPtrC(COMMDB_NAME), iapName);
-            }
-        CleanupStack::PopAndDestroy(v);
-        }
-    CleanupStack::PopAndDestroy(db);
-    { TBuf8<64> n8; Narrow(iapName, n8); RDebug::Printf("PH: [phebrctl] WLAN IAP %u '%S'", iap, &n8); }   // %S is the 8-bit descriptor of RDebug::Printf: a 16-bit one printed only its first character
-    if (!iap)
-        return EFalse;
-    if (gAttachedOpen)
-        gAttached.Close();
-    gAttachedOpen = EFalse;
-    User::LeaveIfError(gAttached.Open(gSockServ));
-    TCommDbConnPref pref;
-    pref.SetIapId(iap);
-    pref.SetDialogPreference(ECommDbDialogPrefDoNotPrompt);
-    TRequestStatus st;
-    gAttached.Start(pref, st);
-    RTimer t;
-    t.CreateLocal();
-    TRequestStatus ts;
-    t.After(ts, 90 * 1000000);
-    User::WaitForRequest(st, ts);
-    TInt r = st.Int();
-    if (st == KRequestPending)
-        {
-        gAttached.Stop();
-        User::WaitForRequest(st);
-        r = KErrTimedOut;
-        }
-    else
-        {
-        t.Cancel();
-        User::WaitForRequest(ts);
-        }
-    t.Close();
-    RDebug::Printf("PH: [phebrctl] RConnection::Start(iap %u) -> %d", iap, r);
+    RTimer timer;
+    TInt r = timer.CreateLocal();
     if (r != KErrNone)
         {
         gAttached.Close();
-        return EFalse;
+        return r;
         }
-    gAttachedOpen = ETrue;
-    Narrow(iapName, aName);
-    return aName.Length() > 0;
-    }
-#endif
-
-TBool ActiveIapName(TDes8& aName)
-    {
-    if (!gAttachedOpen)
+    TRequestStatus st, late;
+    timer.After(late, 60 * 1000000);
+    gAttached.Start(st);
+    User::WaitForRequest(st, late);
+    if (st != KRequestPending)
         {
-        if (gSockServ.Connect() != KErrNone)
-            return EFalse;
-        RConnection probe;
-        if (probe.Open(gSockServ) != KErrNone)
-            return EFalse;
-        TUint count = 0;
-        TInt r = probe.EnumerateConnections(count);
-        TBool attached = EFalse;
-        if (r == KErrNone)
+        timer.Cancel();
+        User::WaitForRequest(late);
+        r = st.Int();
+        if (r != KErrNone)
+            gAttached.Close();
+        }
+    else
+        {
+        gAttached.Close();      // ends the request
+        User::WaitForRequest(st);
+        r = KErrTimedOut;
+        }
+    timer.Close();
+    return r;
+    }
+
+// ETrue: a connection is held from now on, aName = the name of its access point
+TBool HoldConnection(TDes8& aName)
+    {
+    TInt r = gSockServ.Connect();
+    if (r != KErrNone)
+        return EFalse;
+    TUint count = 0;
+    TInt up = KErrNotFound;
+    r = gAttached.Open(gSockServ);
+    if (r == KErrNone)
+        {
+#ifdef __arm__      // x86: never attached to a connection of another process, which may be going down (nettest exiting)
+        r = gAttached.EnumerateConnections(count);
+        for (TUint i = 1; r == KErrNone && i <= count && up != KErrNone; ++i)
             {
-            for (TUint i = 1; i <= count && !attached; ++i)
-                {
-                TPckgBuf<TConnectionInfo> info;
-                if (probe.GetConnectionInfo(i, info) != KErrNone)
-                    continue;
-#ifndef __arm__
-                break;      // x86: never attach to a connection another process owns (it may be going down, e.g. nettest exiting): Start our own below
-#endif
-                if (gAttached.Open(gSockServ) != KErrNone)
-                    break;
-                if (gAttached.Attach(info, RConnection::EAttachTypeNormal) == KErrNone)
-                    attached = ETrue;
-                else
-                    gAttached.Close();
-                }
+            TPckgBuf<TConnectionInfo> info;
+            up = gAttached.GetConnectionInfo(i, info);
+            if (up == KErrNone)
+                up = gAttached.Attach(info, RConnection::EAttachTypeNormal);
             }
-        RDebug::Printf("PH: [phebrctl] active connections %d (enum %d) attached %d", count, r, attached);
-        probe.Close();
-        if (!attached)
-            {
-#ifdef __arm__
-            TBool up = EFalse;
-            TRAPD(sr, up = StartWlanIapL(aName));
-            RDebug::Printf("PH: [phebrctl] start WLAN: left %d up %d", sr, up);
-            return sr == KErrNone && up;
-#else
-            // no browser connection manager here (phebrctl gets the connection from BrowserNG): bring the default access point
-            // up ourselves, no dialog, and keep the connection for the process lifetime
-            if (gAttached.Open(gSockServ) != KErrNone)
-                return EFalse;
-            TRequestStatus cst;
-            gAttached.Start(cst);
-            User::WaitForRequest(cst);
-            RDebug::Printf("PH: [phewebengine_webkit] RConnection::Start(default) -> %d", cst.Int());
-            if (cst.Int() != KErrNone)
-                {
-                gAttached.Close();
-                return EFalse;
-                }
 #endif
-            }
-        gAttachedOpen = ETrue;
+        if (up != KErrNone)
+            up = StartDefaultConnection();
         }
     TBuf<64> iapName;
     _LIT(KIapName, "IAP\\Name");
-    if (gAttached.GetDesSetting(KIapName, iapName) != KErrNone || iapName.Length() == 0)
-        return EFalse;
+    if (up == KErrNone && (gAttached.GetDesSetting(KIapName, iapName) != KErrNone || iapName.Length() == 0))
+        {
+        gAttached.Close();
+        up = KErrNotFound;
+        }
     Narrow(iapName, aName);
-    RDebug::Printf("PH: [phebrctl] active IAP '%S'", &aName);
-    return aName.Length() > 0;
+    RDebug::Printf("PH: [phewebengine_webkit] network: %d up, held %d '%S'", count, up, &aName);
+    if (up != KErrNone)
+        gSockServ.Close();
+    return up == KErrNone;
     }
 
-// the engine's default interface (curl's setdefaultif): an access point that is already up, else the x86 fallback name.
-// Done once, on the first navigation (the UI thread; on the phone it can bring the WLAN up and block for a while).
+// The engine's default interface (curl's setdefaultif): the access point of a connection that is up, else of the system's
+// default one. Before every page (the UI thread; joining a wireless network blocks it for a while), so that a connection that
+// was missing or went down since is made then.
 void EnsureNetwork()
 	{
-	if (gNetDone)
+	if (gNetGiven)
 		return;
-	gNetDone = ETrue;
+	if (gAttachedOpen)
+		{
+		TUint count = 0;
+		if (gAttached.EnumerateConnections(count) == KErrNone && count > 0)
+			return;
+		gAttached.Close();
+		gSockServ.Close();
+		gAttachedOpen = EFalse;
+		}
 	TBuf8<96> name;
-	ActiveIapName(name);
-	if (name.Length() == 0)
-		name.Copy(_L8("Ethernet - DHCP"));
+	gAttachedOpen = HoldConnection(name);
+	if (!gAttachedOpen)
+		name.Zero();				// no network: the page says so
 	TBuf8<100> z(name);
 	z.Append(0);
 	ph_eng_set_iap((const char*)z.Ptr());
@@ -356,6 +268,7 @@ void StartEngineL()
 	RDebug::Printf("PH: [phewebengine_webkit] engine heap max %d MB (%s)", maxHeap >> 20, heap ? "ok" : "FAILED");
 	if (!heap)
 		User::Leave(KErrNoMemory);
+	ph_eng_set_trust(phtrust_serial, phtrust_changes);
 	TInt cr = gEngine.Create(KName, EngineThreadFn, 0x100000, heap, NULL);
 	if (cr != KErrNone)
 		heap->Close();
@@ -370,15 +283,16 @@ void StartEngineL()
 RArray<TInt> gViews;
 TInt gNextPoll = 0;
 
-// the security level the seam wants, from the committed URL (the engine reports no certificate state: a failed TLS handshake
-// is a FAILED load, so a committed https page is a valid https page)
+// the security level the seam wants. A page never comes over a connection whose certificates were refused (the engine offers no
+// way past them), and WebKit blocks or upgrades mixed content: PHE_SEC_MIXED does not occur.
+int SeamSecurity(int aEngineLevel)
+	{
+	return aEngineLevel == PH_SEC_SECURE ? PHE_SEC_SECURE : aEngineLevel == PH_SEC_BROKEN ? PHE_SEC_BROKEN : PHE_SEC_NONE;
+	}
 int SecurityOf(int aView)
 	{
-	unsigned short u[16];
-	const int n = ph_eng_get_str(aView, PH_STR_URL, u, 16);
-	if (n >= 6 && u[0] == 'h' && u[1] == 't' && u[2] == 't' && u[3] == 'p' && u[4] == 's' && u[5] == ':')
-		return PHE_SEC_SECURE;
-	return PHE_SEC_NONE;
+	PhConnectionInfo con;
+	return ph_eng_get_connection(aView, &con) == 0 ? SeamSecurity(con.security) : PHE_SEC_NONE;
 	}
 
 // the TKeyCode values the frontend forwards -> the Windows virtual-key codes the engine expects
@@ -417,7 +331,7 @@ void A_shutdown()
 	StopEngineThreads();
 	}
 void A_set_useragent(const unsigned short* s, int len) { ph_eng_set_useragent(s, len); }
-void A_set_iap(const char* n) { ph_eng_set_iap(n); gNetDone = ETrue; }
+void A_set_iap(const char* n) { ph_eng_set_iap(n); gNetGiven = ETrue; }
 void A_memory_pressure(int) {}
 PheView A_new_view_id() { return ph_eng_new_view_id(); }
 void A_view_create(PheView v, int w, int h, int /*aPrivate: PHE_CAP_PRIVATE is not offered*/, const unsigned char*, int)
@@ -443,6 +357,8 @@ void A_load(PheView v, const unsigned short* url, int len)
 	}
 void A_cmd(PheView v, int cmd)
 	{
+	if (cmd != PHE_CMD_STOP && cmd != PHE_CMD_ACTIVATE)
+		EnsureNetwork();
 	switch (cmd)
 		{
 	case PHE_CMD_STOP: ph_eng_cmd(v, PH_CMD_STOP); break;
@@ -502,6 +418,7 @@ int Translate(int aView, const PhEvent& e, PheEvent* aOut)
 	case PH_EV_PROGRESS: aOut->kind = PHE_EV_PROGRESS; return 1;
 	case PH_EV_FINISHED: aOut->kind = PHE_EV_FINISHED; return 1;
 	case PH_EV_FAILED: aOut->kind = PHE_EV_FAILED; return 1;
+	case PH_EV_SECURITY: aOut->kind = PHE_EV_SECURITY; aOut->a = 0; aOut->b = SeamSecurity(e.a); return 1;
 	case PH_EV_REPAINT: aOut->kind = PHE_EV_REPAINT; return 1;
 	case PH_EV_HISTORY: aOut->kind = PHE_EV_HISTORY; return 1;
 	case PH_EV_FOCUS: aOut->kind = PHE_EV_FOCUS; return 1;
@@ -619,8 +536,28 @@ void A_find_close(PheView) {}
 void A_download_accept(PheView v, unsigned id, const unsigned short* path, int len) { ph_eng_download_accept(v, id, path, len); }
 void A_download_cancel(PheView v, unsigned id) { ph_eng_download_cancel(v, id); }
 void A_clear_data(int) {}
+int A_get_connection(PheView v, PheConnection* out)
+	{
+	PhConnectionInfo con;
+	if (out->size < sizeof(PheConnection) || ph_eng_get_connection(v, &con) != 0)
+		return -1;
+	out->security = SeamSecurity(con.security);
+	out->cert_count = con.certCount;
+	Mem::Copy(out->protocol, con.protocol, sizeof(out->protocol));
+	Mem::Copy(out->cipher, con.cipher, sizeof(out->cipher));
+	return 0;
+	}
+// PhEngineApi.h numbers the errors as phewebengine.h does
+__ASSERT_COMPILE((TInt)PH_CERT_NO_ISSUER == (TInt)PHE_CERT_NO_ISSUER && (TInt)PH_CERT_EXPIRED == (TInt)PHE_CERT_EXPIRED);
+__ASSERT_COMPILE((TInt)PH_CERT_SELF_SIGNED == (TInt)PHE_CERT_SELF_SIGNED && (TInt)PH_CERT_WRONG_HOST == (TInt)PHE_CERT_WRONG_HOST);
+__ASSERT_COMPILE(sizeof(((PheConnection*)0)->protocol) == sizeof(((PhConnectionInfo*)0)->protocol));
+__ASSERT_COMPILE(sizeof(((PheConnection*)0)->cipher) == sizeof(((PhConnectionInfo*)0)->cipher));
+int A_get_certificate(PheView v, int index, unsigned char* der, int cap, int* error)
+	{
+	return ph_eng_get_certificate(v, index, der, cap, error);
+	}
 
-// What this engine does today: script (JavaScriptCore, CLoop or JIT), TLS 1.3 (BoringSSL-free OpenSSL under curl), a snapshot for the
+// What this engine does today: script (JavaScriptCore, CLoop or JIT), TLS 1.3 (OpenSSL under curl), the page's certificates, a snapshot for the
 // tab grid, zoom (page scale + the meta viewport; the frontend pinches / double-taps), downloads. Not yet: find, private views, suspend, session state, reflow.
 const unsigned KCaps = PHE_CAP_SCRIPT | PHE_CAP_TLS13 | PHE_CAP_SNAPSHOT | PHE_CAP_ZOOM | PHE_CAP_DOWNLOAD;
 
@@ -635,7 +572,7 @@ const PheWebEngineApi KApi =
 	A_find, A_find_next, A_find_close,
 	A_download_accept, A_download_cancel,
 	A_clear_data,
-	A_set_field
+	A_set_field, A_get_connection, A_get_certificate
 	};
 
 // ---- the ECom object ---------------------------------------------------------------------------------------------------------

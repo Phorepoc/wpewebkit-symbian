@@ -6,16 +6,11 @@
 // (WebCore + JSC + Skia, wpewebkit-symbian) on an engine thread of its own.
 #include "phebrctl.h"
 #include "PhEngineApi.h"
+#include "phtrust.h"
 #include <e32debug.h>
 #include <e32math.h>
 #include <es_sock.h>
 #include <es_enum.h>
-#ifdef __arm__
-#include <commdb.h>
-#include <cdbcols.h>
-#include <commdbconnpref.h>
-#include <f32file.h>
-#endif
 #include <apengineconsts.h>
 #include <coemain.h>
 #include <w32std.h>
@@ -262,6 +257,7 @@ void EnsureEngineL()
     // its own heap (WebKit allocates through malloc = this thread's heap; BrowserNG's MemMan allocator stays out of it) and the
     // flexible memory model's largest stack
     _LIT(KName, "phengine");
+    ph_eng_set_trust(phtrust_serial, phtrust_changes);
     User::LeaveIfError(gEngine.Create(KName, EngineThreadFn, 0x100000, 0x100000, 0x08000000, NULL));
     gEngine.SetPriority(EPriorityNormal);
     gEngine.Resume();
@@ -285,99 +281,38 @@ RSocketServ gSockServ;
 RConnection gAttached;
 TBool gAttachedOpen = EFalse;
 
-#ifdef __arm__
-// Nothing is up (the phone has no default access point for the browser and the system brings none up on its own): start the
-// WLAN IAP the way wlanjoin does -- RConnection::Start with a TCommDbConnPref naming the IAP id, no dialog -- and keep the
-// connection for the process lifetime. Which IAP: C:/data/phweb_iap.txt (as phwebtest), else the stored "ASUS", else the
-// first IAP on the LAN bearer. Blocks the calling (UI) thread until the join/DHCP finished or 90 s passed.
-TBool StartWlanIapL(TDes8& aName)
+// Starts the system's default connection, as every program does, and waits at most a minute (joining a wireless network takes a
+// while). gAttached is open; it is closed when this fails.
+TInt StartDefaultConnection()
     {
-    TBuf<64> want;
-    {
-    RFs fs;
-    if (fs.Connect() == KErrNone)
-        {
-        RFile f;
-        if (f.Open(fs, _L("C:\\data\\phweb_iap.txt"), EFileRead) == KErrNone)
-            {
-            TBuf8<64> b;
-            if (f.Read(b) == KErrNone)
-                {
-                TInt n = b.Locate('\r');
-                if (n < 0) n = b.Locate('\n');
-                if (n >= 0) b.SetLength(n);
-                want.Copy(b);
-                }
-            f.Close();
-            }
-        fs.Close();
-        }
-    }
-    if (want.Length() == 0)
-        want = _L("ASUS");
-    CCommsDatabase* db = CCommsDatabase::NewL();
-    CleanupStack::PushL(db);
-    TUint32 iap = 0;
-    TBuf<64> iapName;
-    CCommsDbTableView* v = db->OpenViewMatchingTextLC(TPtrC(IAP), TPtrC(COMMDB_NAME), want);
-    if (v->GotoFirstRecord() == KErrNone)
-        {
-        v->ReadUintL(TPtrC(COMMDB_ID), iap);
-        iapName = want;
-        }
-    CleanupStack::PopAndDestroy(v);
-    if (!iap)
-        {
-        v = db->OpenViewMatchingTextLC(TPtrC(IAP), TPtrC(IAP_BEARER_TYPE), _L("LANBearer"));
-        if (v->GotoFirstRecord() == KErrNone)
-            {
-            v->ReadUintL(TPtrC(COMMDB_ID), iap);
-            v->ReadTextL(TPtrC(COMMDB_NAME), iapName);
-            }
-        CleanupStack::PopAndDestroy(v);
-        }
-    CleanupStack::PopAndDestroy(db);
-    { TBuf8<64> n8; Narrow(iapName, n8); RDebug::Printf("PH: [phebrctl] WLAN IAP %u '%S'", iap, &n8); }   // %S is the 8-bit descriptor of RDebug::Printf: a 16-bit one printed only its first character
-    if (!iap)
-        return EFalse;
-    if (gAttachedOpen)
-        gAttached.Close();
-    gAttachedOpen = EFalse;
-    User::LeaveIfError(gAttached.Open(gSockServ));
-    TCommDbConnPref pref;
-    pref.SetIapId(iap);
-    pref.SetDialogPreference(ECommDbDialogPrefDoNotPrompt);
-    TRequestStatus st;
-    gAttached.Start(pref, st);
-    RTimer t;
-    t.CreateLocal();
-    TRequestStatus ts;
-    t.After(ts, 90 * 1000000);
-    User::WaitForRequest(st, ts);
-    TInt r = st.Int();
-    if (st == KRequestPending)
-        {
-        gAttached.Stop();
-        User::WaitForRequest(st);
-        r = KErrTimedOut;
-        }
-    else
-        {
-        t.Cancel();
-        User::WaitForRequest(ts);
-        }
-    t.Close();
-    RDebug::Printf("PH: [phebrctl] RConnection::Start(iap %u) -> %d", iap, r);
+    RTimer timer;
+    TInt r = timer.CreateLocal();
     if (r != KErrNone)
         {
         gAttached.Close();
-        return EFalse;
+        return r;
         }
-    gAttachedOpen = ETrue;
-    Narrow(iapName, aName);
-    return aName.Length() > 0;
+    TRequestStatus st, late;
+    timer.After(late, 60 * 1000000);
+    gAttached.Start(st);
+    User::WaitForRequest(st, late);
+    if (st != KRequestPending)
+        {
+        timer.Cancel();
+        User::WaitForRequest(late);
+        r = st.Int();
+        if (r != KErrNone)
+            gAttached.Close();
+        }
+    else
+        {
+        gAttached.Close();      // ends the request
+        User::WaitForRequest(st);
+        r = KErrTimedOut;
+        }
+    timer.Close();
+    return r;
     }
-#endif
 
 TBool ActiveIapName(TDes8& aName)
     {
@@ -410,14 +345,13 @@ TBool ActiveIapName(TDes8& aName)
         probe.Close();
         if (!attached)
             {
-#ifdef __arm__
-            TBool up = EFalse;
-            TRAPD(sr, up = StartWlanIapL(aName));
-            RDebug::Printf("PH: [phebrctl] start WLAN: left %d up %d", sr, up);
-            return sr == KErrNone && up;
-#else
-            return EFalse;
-#endif
+            // nobody brought a connection up: the default one, without a dialog of ours, kept for the process lifetime
+            if (gAttached.Open(gSockServ) != KErrNone)
+                return EFalse;
+            const TInt sr = StartDefaultConnection();
+            RDebug::Printf("PH: [phebrctl] RConnection::Start(default) -> %d", sr);
+            if (sr != KErrNone)
+                return EFalse;
             }
         gAttachedOpen = ETrue;
         }

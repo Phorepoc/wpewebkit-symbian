@@ -102,6 +102,17 @@ edit("WebCore/platform/network/curl/CurlSSLVerifier.h", '    static int verifyCa
 edit("WebCore/platform/network/curl/CurlContext.cpp", '    if (!info || info->backend != CURLSSLBACKEND_OPENSSL || !info->internals)\n',
      '#if USE(MBEDTLS)\n    if (!info || info->backend != CURLSSLBACKEND_MBEDTLS || !info->internals)\n#else\n'
      '    if (!info || info->backend != CURLSSLBACKEND_OPENSSL || !info->internals)\n#endif\n')
+# Certificate authorities: the bundle with the user's changes, one store for all contexts (webcore/PhTrustSymbian.cpp), set after
+# curl's own (empty) one. curl uses a connection or a TLS session again only when the CA path is the same: a path that names the
+# current authorities (no such directory exists, nothing is read from it) ends both when the user changes something.
+edit("WebCore/platform/network/curl/CurlContext.cpp", '#include "HTTPHeaderMap.h"\n',
+     '#include "HTTPHeaderMap.h"\n#if defined(PHOREPOC)\n#include "PhTrustSymbian.h"\n#endif\n')
+edit("WebCore/platform/network/curl/CurlContext.cpp", '    setSslCtxCallbackFunction(willSetupSslCtxCallback, this);\n',
+     '    setSslCtxCallbackFunction(willSetupSslCtxCallback, this);\n#if defined(PHOREPOC)\n'
+     '    curl_easy_setopt(m_handle, CURLOPT_CAPATH, phTrustKey().data());\n#endif\n')
+edit("WebCore/platform/network/curl/CurlContext.cpp", '        m_sslVerifier = makeUnique<CurlSSLVerifier>(sslCtx);\n',
+     '        m_sslVerifier = makeUnique<CurlSSLVerifier>(sslCtx);\n#if defined(PHOREPOC)\n'
+     '    if (!phTrustApply(sslCtx))\n        return CURLE_SSL_CACERT_BADFILE;\n#endif\n')
 edit("cmake/WebKitCommon.cmake", '        PlayStation\n        WPE\n        Win\n    )\n', '        PlayStation\n        Symbian\n        WPE\n        Win\n    )\n')
 # Skia: no fontconfig (the font manager scans a directory: the ROM's fonts), no GL (CPU raster only)
 edit("ThirdParty/skia/CMakeLists.txt", 'if (NOT WIN32 AND NOT PLAYSTATION)\n    find_package(Freetype 2.9.0 REQUIRED)',

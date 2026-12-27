@@ -13,16 +13,16 @@ import sys
 SRC = sys.argv[1]
 EDITS = [
     ("providers/implementations/rands/seeding/rand_unix.c",
-     "size_t ossl_pool_acquire_entropy(RAND_POOL *pool)\n{\n#  if defined(OPENSSL_RAND_SEED_NONE)\n",
+     "size_t ossl_pool_acquire_entropy(RAND_POOL *pool)\n{\n#if defined(OPENSSL_RAND_SEED_NONE)\n",
      "#if defined(__SYMBIAN32__)\nextern void ph_random_bytes(void *buf, unsigned len);   /* Phorepoc: cxxrt/phsym.cpp */\n#endif\n"
      "size_t ossl_pool_acquire_entropy(RAND_POOL *pool)\n{\n"
-     "#  if defined(__SYMBIAN32__)   /* Phorepoc: the kernel CSPRNG (Open C has no working /dev/urandom) */\n"
+     "#if defined(__SYMBIAN32__)   /* Phorepoc: the kernel CSPRNG (Open C has no working /dev/urandom) */\n"
      "    {\n        size_t bytes_needed = ossl_rand_pool_bytes_needed(pool, 1);\n"
      "        unsigned char *buffer = ossl_rand_pool_add_begin(pool, bytes_needed);\n\n"
      "        if (buffer != NULL && bytes_needed > 0) {\n            ph_random_bytes(buffer, (unsigned)bytes_needed);\n"
      "            ossl_rand_pool_add_end(pool, bytes_needed, 8 * bytes_needed);\n        }\n"
-     "        return ossl_rand_pool_entropy_available(pool);\n    }\n#  endif\n"
-     "#  if defined(OPENSSL_RAND_SEED_NONE)\n"),
+     "        return ossl_rand_pool_entropy_available(pool);\n    }\n#endif\n"
+     "#if defined(OPENSSL_RAND_SEED_NONE)\n"),
 ]
 bad = 0
 for rel, old, new in EDITS:

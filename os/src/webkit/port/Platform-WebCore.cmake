@@ -47,6 +47,7 @@ list(APPEND WebCore_SOURCES
     platform/network/curl/CurlRequestScheduler.cpp
     platform/network/curl/CurlSSLHandle.cpp
     platform/network/curl/CurlSSLHandleSymbian.cpp
+    platform/network/curl/PhTrustSymbian.cpp
     platform/network/curl/ResourceHandleSymbian.cpp
     platform/network/curl/CurlSSLVerifier.cpp
     platform/network/curl/CurlStream.cpp
@@ -87,6 +88,7 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
     platform/network/curl/CurlStreamScheduler.h
     platform/network/curl/DNSResolveQueueCurl.h
     platform/network/curl/OpenSSLHelper.h
+    platform/network/curl/PhTrustSymbian.h
     platform/network/curl/ProtectionSpaceCurl.h
     platform/network/curl/ResourceError.h
     platform/network/curl/ResourceRequest.h

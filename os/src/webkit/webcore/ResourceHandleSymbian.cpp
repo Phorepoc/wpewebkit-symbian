@@ -26,6 +26,7 @@
 #include "StorageSessionProvider.h"
 #include "HTTPHeaderNames.h"
 #include "NetworkLoadMetrics.h"
+#include "PhTrustSymbian.h"
 #include "ResourceError.h"
 #include "ResourceHandleClient.h"
 #include "ResourceHandleInternal.h"
@@ -180,7 +181,7 @@ static URL firstPartyFor(const ResourceRequest& request)
 
 class PhCurlBridge final : public CurlRequestClient, public RefCounted<PhCurlBridge> {
 public:
-    static Ref<PhCurlBridge> create(ResourceHandle& handle) { return adoptRef(*new PhCurlBridge(handle)); }
+    static Ref<PhCurlBridge> create(ResourceHandle& handle, bool isPage) { return adoptRef(*new PhCurlBridge(handle, isPage)); }
 
     void ref() const final { RefCounted::ref(); }
     void deref() const final { RefCounted::deref(); }
@@ -199,7 +200,9 @@ public:
             if (!cookies.isEmpty())
                 withCookies.setHTTPHeaderField(HTTPHeaderName::Cookie, cookies);
         }
-        m_request = CurlRequest::create(withCookies, *this);
+        // a page's own request also says which TLS version and cipher its connection has
+        m_request = CurlRequest::create(withCookies, *this, m_isPage ? CurlRequest::CaptureNetworkLoadMetrics::Extended
+            : CurlRequest::CaptureNetworkLoadMetrics::Basic);
         m_request->resume();
     }
 
@@ -215,8 +218,9 @@ public:
     }
 
 private:
-    explicit PhCurlBridge(ResourceHandle& handle)
+    PhCurlBridge(ResourceHandle& handle, bool isPage)
         : m_handle(&handle)
+        , m_isPage(isPage)
     {
     }
 
@@ -242,6 +246,10 @@ private:
                 continue;
             phCookieStorageSession().setCookiesFromHTTPResponse(firstPartyFor(m_current), curlResponse.url,
                 header.substring(setCookie.length()).trim(isASCIIWhitespace<char16_t>));
+        }
+        if (m_isPage) {
+            if (RefPtr more = curlResponse.networkLoadMetrics.additionalNetworkLoadMetricsForWebInspector)
+                phNoteConnection(curlResponse.url, PhConnection { more->tlsProtocol, more->tlsCipher });
         }
         ResourceResponse response(curlResponse);
         if (response.isRedirection() && !response.httpHeaderField(HTTPHeaderName::Location).isEmpty()) {
@@ -362,8 +370,10 @@ private:
         });
     }
 
-    void curlDidFailWithError(CurlRequest&, ResourceError&& error, CertificateInfo&&) final
+    void curlDidFailWithError(CurlRequest&, ResourceError&& error, CertificateInfo&& certificates) final
     {
+        if (m_isPage && client() && error.errorCode() == CURLE_PEER_FAILED_VERIFICATION)
+            phNoteRefused(m_current.url(), phCertificates(certificates, true));
         m_request = nullptr;
         if (auto* c = client())
             c->didFail(m_handle, error);
@@ -399,6 +409,7 @@ private:
     }
 
     ResourceHandle* m_handle;
+    const bool m_isPage;                // the document of the main frame
     RefPtr<CurlRequest> m_request;
     ResourceRequest m_current;          // the request in flight (its first party scopes the cookies it sets)
     unsigned m_redirectCount { 0 };
@@ -429,7 +440,7 @@ ResourceHandle::~ResourceHandle()
 
 bool ResourceHandle::start()
 {
-    Ref bridge = PhCurlBridge::create(*this);
+    Ref bridge = PhCurlBridge::create(*this, d->m_isMainFrameNavigation);
     bridges().set(this, bridge.copyRef());
     bridge->start(firstRequest());
     return true;

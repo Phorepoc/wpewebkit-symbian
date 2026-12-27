@@ -36,7 +36,8 @@ enum {
     PH_EV_NEW_WINDOW,   /* the page asked for a new window (target=_blank): the URL is in PH_STR_NEWWIN */
     PH_EV_DOWNLOAD,     /* a navigation became a download (id): PH_STR_DL_*; answer with ph_eng_download_accept / _cancel */
     PH_EV_DOWNLOAD_PROGRESS, /* id: a = percent (-1 unknown), b = KB so far */
-    PH_EV_DOWNLOAD_DONE /* id: a = 0 saved, else an error code */
+    PH_EV_DOWNLOAD_DONE, /* id: a = 0 saved, else an error code */
+    PH_EV_SECURITY      /* a = PH_SEC_*, without a new document (the server's certificates were refused) */
 };
 
 typedef struct PhEvent {
@@ -56,6 +57,18 @@ enum { PH_CMD_STOP = 0, PH_CMD_RELOAD = 1, PH_CMD_BACK = 2, PH_CMD_FORWARD = 3, 
 
 /* ph_eng_pointer */
 enum { PH_PTR_DOWN = 0, PH_PTR_MOVE = 1, PH_PTR_UP = 2 };
+
+/* how the current page came (ph_eng_get_connection) */
+enum { PH_SEC_NONE = 0, PH_SEC_SECURE = 1 /* https */, PH_SEC_BROKEN = 2 /* the load failed: the certificates were refused */ };
+typedef struct PhConnectionInfo {
+    int security;
+    int certCount;         /* certificates for ph_eng_get_certificate */
+    char protocol[16];     /* "TLSv1.3", "" = not known */
+    char cipher[64];
+} PhConnectionInfo;
+/* what is wrong with one certificate */
+enum { PH_CERT_OK = 0, PH_CERT_UNKNOWN, PH_CERT_NO_ISSUER, PH_CERT_SIGNATURE, PH_CERT_NOT_YET_VALID, PH_CERT_EXPIRED, PH_CERT_SELF_SIGNED,
+       PH_CERT_REVOKED, PH_CERT_WRONG_HOST };
 
 typedef struct PhViewState {
     int canBack;
@@ -80,7 +93,12 @@ void ph_eng_view_destroy(int view);   /* synchronous: no notify for the view aft
 void ph_eng_view_resize(int view, int width, int height);
 void ph_eng_view_visible(int view, int visible);
 
-void ph_eng_set_iap(const char* utf8Name);                  /* the Open C interface name curl uses (setdefaultif) */
+/* The user's changes to the certificate authorities of \resource\ssl\ca-bundle.crt; before ph_eng_main. Without it the bundle
+ * counts alone. serial: another number after each change, odd = there are changes. changes: hands the platform certificate store's
+ * answer to sink and says which serial it belongs to; not 0 = the user's choice is unknown, and no TLS connection is made. */
+void ph_eng_set_trust(int (*serial)(void), int (*changes)(void (*sink)(void* ctx, const unsigned char* data, int len), void* ctx, int* serial));
+
+void ph_eng_set_iap(const char* utf8Name);                  /* the Open C interface name curl uses (setdefaultif); "" = there is no network */
 void ph_eng_set_useragent(const unsigned short* s, int len);   /* the User-Agent (ASCII); len 0 = the engine's default */
 void ph_eng_load(int view, const unsigned short* url, int len);
 /* downloads: the file the frontend chose for download `id` (a path the engine thread can open), or no file */
@@ -98,6 +116,9 @@ enum { PH_SET_SCRIPT = 0, PH_SET_IMAGES = 1, PH_SET_FONTSCALE = 2, PH_SET_COOKIE
 int ph_eng_poll(int view, PhEvent* out);                   /* 1: one event copied, 0: none */
 void ph_eng_get_state(int view, PhViewState* out);
 int ph_eng_get_str(int view, int which, unsigned short* buf, int cap);   /* returns the full length (may exceed cap) */
+int ph_eng_get_connection(int view, PhConnectionInfo* out);   /* 0, or -1 = no such view */
+/* one certificate as DER: 0 = the site's. Returns the full length (nothing is copied when it exceeds cap), 0 = no such one */
+int ph_eng_get_certificate(int view, int index, unsigned char* der, int cap, int* error);
 
 /* pixels: BGRA 8888 (SkColorType N32 on little endian = Symbian EColor16MA/16MU), stride in bytes. Lock/unlock bracket the copy. */
 int ph_eng_lock_pixels(int view, const unsigned int** px, int* width, int* height, int* strideBytes);
