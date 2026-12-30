@@ -79,6 +79,29 @@ edit("JavaScriptCore/assembler/ARMv7Assembler.h", '#include <wtf/Vector.h>\n',
 edit("WTF/wtf/CurrentTime.cpp", '#else\n    static double lastTime = 0;\n    double currentTimeNow = currentTime();',
      '#elif defined(PHOREPOC)\n    return fromRawSeconds(ph_monotonic_seconds());\n#else\n    static double lastTime = 0;\n    double currentTimeNow = currentTime();')
 
+# 64-bit pointers: JSC keeps a Structure as the lower 32 bits of its address and reserves an address range of up to 4 GB for
+# them, so that the upper bits are the same for all. A 64-bit process has one user window that lies inside a single 4 GB granule
+# (its heap, stacks and chunks), so every block of the heap has the same upper bits: no reservation, the blocks come from
+# the heap one by one as on a 32-bit system, and a block outside the granule ends the engine at once.
+edit("JavaScriptCore/heap/StructureAlignedMemoryAllocator.cpp", '#if CPU(ADDRESS64)\n#if USE(LIBPAS)\n\nstatic const bmalloc_type',
+     '#if CPU(ADDRESS64) && !defined(PHOREPOC)\n#if USE(LIBPAS)\n\nstatic const bmalloc_type')
+edit("JavaScriptCore/heap/StructureAlignedMemoryAllocator.cpp", '    g_jscConfig.startOfStructureHeap = 0;\n    g_jscConfig.structureIDBase = 0;\n    g_jscConfig.sizeOfStructureHeap = UINTPTR_MAX;\n',
+     '#if CPU(ADDRESS64)   // Phorepoc: the 4 GB granule of the process (every heap block lies in it)\n'
+     '    void* probe = fastMalloc(1);\n'
+     '    g_jscConfig.structureIDBase = reinterpret_cast<uintptr_t>(probe) & ~StructureID::structureIDMask;\n'
+     '    g_jscConfig.startOfStructureHeap = g_jscConfig.structureIDBase;\n'
+     '    g_jscConfig.sizeOfStructureHeap = StructureID::structureIDMask;\n'
+     '    fastFree(probe);\n'
+     '#else\n'
+     '    g_jscConfig.startOfStructureHeap = 0;\n    g_jscConfig.structureIDBase = 0;\n    g_jscConfig.sizeOfStructureHeap = UINTPTR_MAX;\n'
+     '#endif\n')
+edit("JavaScriptCore/heap/StructureAlignedMemoryAllocator.cpp", '    return tryFastCompactAlignedMalloc(MarkedBlock::blockSize, MarkedBlock::blockSize);\n',
+     '    void* block = tryFastCompactAlignedMalloc(MarkedBlock::blockSize, MarkedBlock::blockSize);\n'
+     '#if CPU(ADDRESS64)\n'
+     '    RELEASE_ASSERT(!block || (reinterpret_cast<uintptr_t>(block) & ~StructureID::structureIDMask) == g_jscConfig.structureIDBase);\n'
+     '#endif\n'
+     '    return block;\n')
+
 # RandomDevice: Open C has no /dev/urandom (open "succeeds", every read fails -> crashUnableToReadFromURandom); the kernel's
 # CSPRNG through arc4random_buf (compat/phmisc.c -> phsym.cpp ph_random_bytes -> Math::Random(TDes8&))
 edit("WTF/wtf/RandomDevice.cpp", '#if OS(FUCHSIA)\n#include <zircon/syscalls.h>\n#endif\n',
@@ -126,8 +149,15 @@ edit("ThirdParty/skia/CMakeLists.txt", '        target_link_libraries(Skia PRIVA
 edit("ThirdParty/skia/CMakeLists.txt", 'if (USE_LIBEPOXY)\n    target_sources(Skia PRIVATE src/gpu/ganesh/gl/epoxy/GrGLMakeEpoxyEGLInterface.cpp)',
      'if (PHOREPOC)   # no GL: CPU raster only\n    target_sources(Skia PRIVATE src/gpu/ganesh/gl/GrGLMakeNativeInterface_none.cpp)\n'
      'elseif (USE_LIBEPOXY)\n    target_sources(Skia PRIVATE src/gpu/ganesh/gl/epoxy/GrGLMakeEpoxyEGLInterface.cpp)')
+# zlib 1.3.1 of this package by its own name: Open C has a zlib.h of version 1.2.3, on 64 bit it is found first
+for f in ('platform/graphics/WOFFFileFormat.cpp', 'Modules/websockets/WebSocketDeflater.cpp', 'Modules/compression/ZStream.h',
+          'Modules/compression/DecompressionStreamDecoder.h'):
+    edit('WebCore/' + f, '#include <zlib.h>', '#include <zlib/zlib.h>')
 # Skia on Open C: no malloc.h / malloc_usable_size (the requested size is the capacity), no locale_t (setlocale path),
 # IJG libjpeg 9's `boolean` is an enum (Skia assumes libjpeg-turbo's int)
+# SIZE_MAX of Open C has the type of uint64_t, on 64 bit another one than size_t
+edit("ThirdParty/skia/include/private/SkTArray.h", 'SkToInt(std::min(SIZE_MAX / sizeof(T), (size_t)INT_MAX));',
+     'SkToInt(std::min<size_t>(SIZE_MAX / sizeof(T), INT_MAX));')
 edit("ThirdParty/skia/src/ports/SkMemory_malloc.cpp", '#elif defined(SK_BUILD_FOR_ANDROID) || defined(SK_BUILD_FOR_UNIX)\n#include <malloc.h>',
      '#elif defined(PHOREPOC)   // Open C: no malloc.h\n#elif defined(SK_BUILD_FOR_ANDROID) || defined(SK_BUILD_FOR_UNIX)\n#include <malloc.h>')
 edit("ThirdParty/skia/src/ports/SkMemory_malloc.cpp", '    #elif defined(SK_BUILD_FOR_UNIX)\n        completeSize = malloc_usable_size(addr);',

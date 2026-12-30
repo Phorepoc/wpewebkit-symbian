@@ -5,9 +5,9 @@ r"""components_webkit -- the wpewebkit-symbian layer's components (merged into c
 PHOREPOC_ADAPTATIONS=<board adaptations>:<tls>:<cxxrt>:<wpewebkit-symbian>, see the pdk's tools/emitter/paths.py).
 
 OS paths are relative to the merged OS tree. The engine is not in the tree: build.sh makes prebuilt archives under
-$PHOREPOC_BUILD/thirdparty/{x86,arm}/cxxrt/web/ (WebCore, PAL, JavaScriptCore, WTF, bmalloc, Skia and the libraries below
-them) and .../thirdparty/{x86,arm}/lib/ (libpng, libnspsl), where the "thirdparty/..." paths resolve; the components link them
-through x32_archives / arm_archives. libstdc++, libgcc and libphcompat come from the cxxrt layer, and the CA bundle the ROM
+$PHOREPOC_BUILD/thirdparty/{x86,x64,arm}/cxxrt/web/ (WebCore, PAL, JavaScriptCore, WTF, bmalloc, Skia and the libraries below
+them) and .../thirdparty/{x86,x64,arm}/lib/ (libpng, libnspsl), where the "thirdparty/..." paths resolve; the components link them
+through x32_archives / x64_archives / arm_archives. libstdc++, libgcc and libphcompat come from the cxxrt layer, and the CA bundle the ROM
 stages as \resource\ssl\ca-bundle.crt (curl's roots) from the tls layer (recipes/fetch_cacert.sh)."""
 import os
 
@@ -20,10 +20,19 @@ WEB_LIBS = ("WebCore", "PAL", "JavaScriptCore", "WTF", "bmalloc", "Skia", "freet
 
 
 def _web(arch, main):
-    tp = "x86" if arch == "x32" else "arm"
+    tp = "x86" if arch == "x32" else arch
     return ([f"thirdparty/{tp}/cxxrt/web/lib{a}.a" for a in (main,) + WEB_LIBS]
             + [f"thirdparty/{tp}/lib/{a}.a" for a in ("libpng", "libnspsl")]
             + [f"thirdparty/{tp}/cxxrt/web/libz.a"])
+
+
+def _rt(arch):
+    return [f"thirdparty/{'x86' if arch == 'x32' else arch}/cxxrt/{a}.a" for a in ("libphcompat", "libstdc++", "libgcc_eh", "libgcc")]
+
+
+def _jsc(arch):
+    return [f"thirdparty/{'x86' if arch == 'x32' else arch}/cxxrt/{a}.a" for a in ("libjscmain", "libJavaScriptCore", "libWTF",
+            "libbmalloc", "libicui18n", "libicuuc", "libicudata")] + _rt(arch)
 
 
 COMPONENTS = {
@@ -31,30 +40,27 @@ COMPONENTS = {
     # package_jsc.sh; only the Symbian-API shim phsym.cpp is compiled here.
     "jsc": dict(mmp=os.path.join(OS_ROOT, "src/webkit/group/jsc.mmp"), allow_wsd=True, static_ctors=True,
                 rtti=False, defs=["__SOFTFP="], stack=0x100000,   # flexible-model PP::MaxUserThreadStack = 1 MB (a bigger one: Create -40 KErrTooBig)
-                x32_archives=[f"thirdparty/x86/cxxrt/{a}.a" for a in ("libjscmain", "libJavaScriptCore", "libWTF", "libbmalloc",
-                              "libicui18n", "libicuuc", "libicudata", "libphcompat", "libstdc++", "libgcc_eh", "libgcc")]),
+                x32_archives=_jsc("x32"), x64_archives=_jsc("x64")),
     # The page test: WebCore + PAL + JSC + Skia + deps, prebuilt by recipes/build_webcore.sh + package_web.sh
     "phwebtest": dict(mmp=os.path.join(OS_ROOT, "src/webkit/group/phwebtest.mmp"), allow_wsd=True, static_ctors=True,
                       rtti=False, defs=["__SOFTFP="], stack=0x100000,
                       # curl's CA bundle (CurlSSLHandleSymbian.cpp: z:/resource/ssl/ca-bundle.crt)
                       rom_data=[CA_BUNDLE],
-                      x32_archives=_web("x32", "phwebmain")
-                      + [f"thirdparty/x86/cxxrt/{a}.a" for a in ("libphcompat", "libstdc++", "libgcc_eh", "libgcc")]),
+                      x32_archives=_web("x32", "phwebmain") + _rt("x32"), x64_archives=_web("x64", "phwebmain") + _rt("x64")),
     # The BrCtl facade over WebKit, built to the old engine's ROM name browserengine.dll (the 2010 browser, Messaging and Help
     # load it by name; CreateBrowserControlL = ordinal 1). `phe component build phebrctl` REPLACES the old engine's image
     # (`phe component build browserengine` restores it). Engine archives: build_webcore.sh phengine + package_web.sh.
     "phebrctl": dict(mmp=os.path.join(OS_ROOT, "src/phebrctl/group/phebrctl.mmp"), rom="browserengine.dll",
                      **{"def": os.path.join(OS_ROOT, "src/phebrctl/eabi/browserengineu.def")},
                      allow_wsd=True, static_ctors=True, rtti=False, defs=["__SOFTFP="],
-                     x32_archives=_web("x32", "phengine")
-                     + [f"thirdparty/x86/cxxrt/{a}.a" for a in ("libphcompat", "libstdc++", "libgcc_eh", "libgcc")]),
+                     x32_archives=_web("x32", "phengine") + _rt("x32"), x64_archives=_web("x64", "phengine") + _rt("x64")),
     # The WebKit engine as a Phorepoc web-engine package: an ECom plug-in (interface 0xE7016B01, webengine repository) over the
     # same engine archives as phebrctl. The browser frontend discovers and loads it. It ships as this repository's SIS, installed
     # through the Catalogue (no image carries an engine); the CA bundle is the image's own (tls layer, z:\resource\ssl).
     "phewebengine_webkit": dict(mmp=os.path.join(OS_ROOT, "src/phewebengine_webkit/group/phewebengine_webkit.mmp"),
                                 allow_wsd=True, static_ctors=True, rtti=False, defs=["__SOFTFP="],
-                                x32_archives=_web("x32", "phengine")
-                                + [f"thirdparty/x86/cxxrt/{a}.a" for a in ("libphcompat", "libstdc++", "libgcc_eh", "libgcc")]),
+                                x32_archives=_web("x32", "phengine") + _rt("x32"),
+                                x64_archives=_web("x64", "phengine") + _rt("x64")),
     # The page test on ARM, JSC with the JIT (ARCH=arm bash build.sh builds every archive into thirdparty/arm/).
     "phwebtest_arm": dict(mmp=os.path.join(OS_ROOT, "src/webkit/group/phwebtest.mmp"), rom="phwebtest.exe", device=True,
                           allow_wsd=True, static_ctors=True, rtti=False, defs=["__SOFTFP="], stack=0x100000,

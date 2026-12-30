@@ -275,9 +275,10 @@ extern "C" void exit(int aCode)
 	}
 // the code addresses worth printing from a stack: +-aSpan around this image's code, clamped at 0. At run time: as a
 // constant, &abort - span folded into a relocation that wraps below 0 (bfd truncated it silently, lld rejects it)
-static void ph_code_range(TUint aSpan, TUint& aLo, TUint& aHi)
+typedef size_t TPhWord;	// an address as a number, one word of the stack (the log shows the lower 32 bits)
+static void ph_code_range(TPhWord aSpan, TPhWord& aLo, TPhWord& aHi)
 	{
-	volatile TUint base = (TUint)&ph_code_range;
+	volatile TPhWord base = (TPhWord)&ph_code_range;
 	aLo = base > aSpan ? base - aSpan : 0;
 	aHi = base + aSpan;
 	}
@@ -285,7 +286,7 @@ extern "C" void abort(void) __attribute__((noreturn));
 extern "C" void abort(void)
 	{
 	ph_replay_stdout();   // std::terminate's "terminate called after throwing ..." line went to stderr
-	RDebug::Printf("[js] abort() ra=%x", (unsigned)(TUint)__builtin_return_address(0));
+	RDebug::Printf("[js] abort() ra=%x", (unsigned)(TPhWord)__builtin_return_address(0));
 	// which limit ran out (JSC MemoryExhaustion): this heap's committed size + max vs the system's free RAM
 	{
 	TInt biggest = 0, allocSize = 0, cells = User::AllocSize(allocSize); (void)User::Heap().Available(biggest);
@@ -293,11 +294,11 @@ extern "C" void abort(void)
 	RDebug::Printf("[js] heap: %d cells %d bytes, size %d, max %d; free RAM %d of %d", cells, allocSize, User::Heap().Size(),
 		User::Heap().MaxLength(), mi().iFreeRamInBytes, mi().iTotalRamInBytes);
 	}
-	TUint* sp = (TUint*)__builtin_frame_address(0); TUint lo, hi; int n = 0; ph_code_range(0x1600000, lo, hi);
+	TPhWord* sp = (TPhWord*)__builtin_frame_address(0); TPhWord lo, hi; int n = 0; ph_code_range(0x1600000, lo, hi);
 	// only up to the top of this thread's stack (the unbounded scan faulted past it: KERN-EXEC 3 hid the abort)
-	TThreadStackInfo info; TUint top = (TUint)sp + 4096 * 4;
+	TThreadStackInfo info; TPhWord top = (TPhWord)sp + 4096 * 4;
 	if (RThread().StackInfo(info) == KErrNone && info.iBase > (TLinAddr)sp) top = info.iBase;
-	for (int i = 0; (TUint)&sp[i] < top && n < 40; i++) if (sp[i] >= lo && sp[i] < hi) { RDebug::Printf("[js] st %d: %x", i, sp[i]); n++; }
+	for (int i = 0; (TPhWord)&sp[i] < top && n < 40; i++) if (sp[i] >= lo && sp[i] < hi) { RDebug::Printf("[js] st %d: %x", i, (unsigned)sp[i]); n++; }
 	User::Exit(134);
 	}
 // libgcc_eh's unwinder asks glibc's _dl_find_object for the pc's frame tables (an EUSRNIMP stub earlier: a C++ throw on
@@ -309,12 +310,12 @@ extern "C" int _dl_find_object(void* aPc, void*)
 	if (!dumped)
 		{
 		dumped = ETrue;
-		RDebug::Printf("[js] _dl_find_object pc=%x", (unsigned)(TUint)aPc);
-		TUint* sp = (TUint*)__builtin_frame_address(0); TUint lo, hi; int n = 0; ph_code_range(0x5000000, lo, hi);
+		RDebug::Printf("[js] _dl_find_object pc=%x", (unsigned)(TPhWord)aPc);
+		TPhWord* sp = (TPhWord*)__builtin_frame_address(0); TPhWord lo, hi; int n = 0; ph_code_range(0x5000000, lo, hi);
 		// only up to the top of THIS thread's stack (a worker's is small: the unbounded scan faulted, KERN-EXEC 3)
-		TThreadStackInfo info; TUint top = (TUint)sp + 4096 * 4;
+		TThreadStackInfo info; TPhWord top = (TPhWord)sp + 4096 * 4;
 		if (RThread().StackInfo(info) == KErrNone && info.iBase > (TLinAddr)sp) top = info.iBase;
-		for (int i = 0; (TUint)&sp[i] < top && n < 60; i++) if (sp[i] >= lo && sp[i] < hi) { RDebug::Printf("[js] st %d: %x", i, sp[i]); n++; }
+		for (int i = 0; (TPhWord)&sp[i] < top && n < 60; i++) if (sp[i] >= lo && sp[i] < hi) { RDebug::Printf("[js] st %d: %x", i, (unsigned)sp[i]); n++; }
 		}
 	return -1;
 	}

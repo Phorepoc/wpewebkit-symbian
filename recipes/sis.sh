@@ -6,11 +6,12 @@
 # $PHOREPOC_BUILD/sis/wpewebkit-symbian-<arch>.sis (the DLL and its ECom registration; the CA bundle is the image's).
 set -eu
 ARCH=${PHOREPOC_ARCH:-x32}
-if [ "$ARCH" = arm ]; then KEY=phewebengine_webkit_arm; AFL=--arm; else KEY=phewebengine_webkit; AFL=; fi
+if [ "$ARCH" = arm ]; then KEY=phewebengine_webkit_arm; AFL=--arm; else KEY=phewebengine_webkit; AFL=; fi   # (x64: the x32 component, make_sis.py takes PHOREPOC_ARCH)
 # Link stubs: a name the DLL calls that no provider exports is linked to a stub that panics the caller (EUSRNIMP). The
 # emitter records them in <image>.linkstubs; the release fails on any name recipes/linkstubs.allow does not list
 # ("name  # reason" lines). A silent stub cost us SVG (libdom's XML binding was left out of the build).
-STUBS=$PHOREPOC_BUILD/x32img/phewebengine_webkit.dll.linkstubs; [ "$ARCH" = arm ] && STUBS=$PHOREPOC_BUILD/arm/img/phewebengine_webkit.dll.linkstubs
+case "$ARCH" in arm) IMG=arm/img ;; *) IMG=${ARCH}img ;; esac
+STUBS=$PHOREPOC_BUILD/$IMG/phewebengine_webkit.dll.linkstubs
 [ -f "$STUBS" ] || { echo "sis.sh: no $STUBS (the emitter's link-stub record)"; exit 1; }
 ALLOW=$(dirname "$0")/linkstubs.allow
 BAD=$(grep -v '^$' "$STUBS" | while read -r n; do grep -qE "^$n([[:space:]]|$)" "$ALLOW" 2>/dev/null || echo "$n"; done)

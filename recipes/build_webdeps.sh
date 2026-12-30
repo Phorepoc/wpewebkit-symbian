@@ -106,6 +106,7 @@ b_zlib() {
     $W/bin/pp-gcc -U__linux__ -DPHOREPOC=1 -O2 -g0 -DHAVE_UNISTD_H -c $S/$f.c -o $O/$f.o >> $LOG/zlib.log 2>&1 || return 1
   done
   rm -f $P/lib/libz.a; ${CROSS}ar rcs $P/lib/libz.a $O/*.o; cp $S/zlib.h $S/zconf.h $P/include/
+  mkdir -p $P/include/zlib; cp $S/zlib.h $S/zconf.h $P/include/zlib/   # <zlib/zlib.h> (patch.py): Open C's older zlib.h may come first on the compiler line
 }
 declare -A LIBA=([freetype]=libfreetype.a [harfbuzz]=libharfbuzz.a [libxml2]=libxml2.a [sqlite]=libsqlite3.a [libwebp]=libwebp.a [libjpegturbo]=libjpeg.a [openssl]=libcrypto.a [zlib]=libz.a [libxslt]=libxslt.a)
 LIBS=("$@"); [ ${#LIBS[@]} = 0 ] && LIBS=(freetype harfbuzz libxml2 libxslt sqlite libwebp libjpegturbo openssl zlib)

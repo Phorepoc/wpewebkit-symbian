@@ -1,15 +1,15 @@
 # Copyright The Phorepoc Authors
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# Sourced by the recipes. Runs inside the toolchain container (ghcr.io/phorepoc/web, for both architectures):
+# Sourced by the recipes. Runs inside the toolchain container (ghcr.io/phorepoc/web, for every architecture):
 #   PHOREPOC_PDK     the pdk checkout (tools/openc_cflags.py, tools/toolchain/mk_pure_wrappers.sh)
 #   PHOREPOC_CORE    core (default: ../core); PHOREPOC_BUILD  all generated files (default: $PHOREPOC_CORE/build)
 #   PHOREPOC_OS_ROOT the OS tree (default: $PHOREPOC_CORE/os); with the tls layer merged in, src/mbedtls is its config
-#   ARCH             x32 (default) or arm
+#   ARCH             x32 (default), x64 (64-bit pointers) or arm
 # Prerequisite: the cxxrt repository's build.sh for the same ARCH (libstdc++ headers and archive, libphcompat.a), and the
 # exported include tree.
 #
-#   OUT   the archives: $PHOREPOC_BUILD/thirdparty/{x86,arm}/cxxrt (JSC, ICU ...) and .../web (the WebKit page stack): what
+#   OUT   the archives: $PHOREPOC_BUILD/thirdparty/{x86,x64,arm}/cxxrt (JSC, ICU ...) and .../web (the WebKit page stack): what
 #         the registry entries link
 #   V     the work tree of this architecture: sources, ICU, the dependency prefix, the CMake build dirs
 #   W     cxxrt's work dir (libstdc++ build tree, compiler wrappers)
@@ -26,6 +26,8 @@ if [ "$ARCH" = arm ]; then
     TP=arm; LTRIP=arm-none-eabi; CROSS=arm-none-eabi-; PROC=arm; OSSL_TARGET=linux-armv4
     # the bare-metal compiler defines no __unix__: WTF/bmalloc would see no OS at all (x86_64-linux gcc has it, then -U__linux__)
     OSDEF="-D__unix__=1 -D__unix=1"
+elif [ "$ARCH" = x64 ]; then
+    TP=x64; LTRIP=x86_64-unknown-elf; CROSS=; PROC=x86_64; OSSL_TARGET=linux-x86_64; OSDEF=""
 else
     TP=x86; LTRIP=x86_64-unknown-elf; CROSS=; PROC=x86_64; OSSL_TARGET=linux-x32; OSDEF=""
 fi

@@ -14,8 +14,9 @@ SRC=$1; W=$2; D=$WKS/os/src/webkit
 # upd <file> <command reading stdin, writing stdout>
 upd() { local f=$1; shift; local t; t=$(mktemp); "$@" < "$f" > "$t" && { cmp -s "$t" "$f" || cat "$t" > "$f"; }; rm -f "$t"; }
 mkdir -p $SRC/Source/WTF/wtf/symbian; for f in $D/symbian/*; do cmp -s $f $SRC/Source/WTF/wtf/symbian/$(basename $f) || cp $f $SRC/Source/WTF/wtf/symbian/; done   # (copy only changed files: a fresh mtime rebuilds all of JSC)
-# 1. bmalloc: x32 (ILP32 x86-64) must not get the 16 GB Gigacage (upstream bug: no __ILP32__ exclusion like ARM64's)
-upd $SRC/Source/bmalloc/bmalloc/BPlatform.h sed 's/(BCPU(X86_64) || (BCPU(ARM64)/((BCPU(X86_64) \&\& !defined(__ILP32__)) || (BCPU(ARM64)/'
+# 1. bmalloc: no 16 GB Gigacage: x32 has 32-bit pointers (upstream bug: no __ILP32__ exclusion like ARM64's), and a 64-bit process
+#    has a user window of 4 GB
+upd $SRC/Source/bmalloc/bmalloc/BPlatform.h sed 's/(BCPU(X86_64) || (BCPU(ARM64)/((BCPU(X86_64) \&\& !defined(PHOREPOC)) || (BCPU(ARM64)/'
 # 2. libstdc++'s configure said "no" to C99 math (link tests are disabled by design); Open C's libm + libphcompat provide it
 CC_H=$W/build/include/$LTRIP/bits/c++config.h
 for m in _GLIBCXX_USE_C99_MATH _GLIBCXX_USE_C99_MATH_TR1 _GLIBCXX_USE_C99_STDLIB _GLIBCXX_USE_C99_INTTYPES _GLIBCXX_USE_C99_STDINT_TR1 _GLIBCXX_USE_C99_FENV_TR1 _GLIBCXX_USE_C99_CTYPE_TR1; do

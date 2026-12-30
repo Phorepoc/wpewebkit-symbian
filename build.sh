@@ -2,7 +2,7 @@
 # Copyright The Phorepoc Authors
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# build.sh -- the whole engine for one architecture (ARCH=x32 default, or arm): fetch the pinned sources, build ICU, the
+# build.sh -- the whole engine for one architecture (ARCH=x32 default, x64 or arm): fetch the pinned sources, build ICU, the
 # dependencies (FreeType, HarfBuzz, libxml2, libxslt, SQLite, libwebp, libjpeg-turbo, OpenSSL, zlib, curl, libpng, libnspsl),
 # JavaScriptCore, WebCore + the embedding, and package the archives the registry entries link. It takes hours (WebCore's unified
 # sources need about 1.5 GB of RAM per compiler: JOBS=4 on an 8 GB machine). Inside the toolchain container
@@ -23,7 +23,7 @@ s curl;   bash $r/build_curl_ossl.sh
 s images; bash $r/build_png_nspsl.sh
 s jsc;    bash $r/build_jsc.sh JavaScriptCore
 s webcore; bash $r/build_webcore.sh; bash $r/build_webcore.sh phwebtest; bash $r/build_webcore.sh phengine
-if [ "${ARCH:-x32}" != arm ]; then   # the JavaScriptCore shell (the `jsc` component), x32 only
+if [ "${ARCH:-x32}" != arm ]; then   # the JavaScriptCore shell (the `jsc` component), PCs only
   bash $r/build_jsc.sh jsc; bash $r/package_jsc.sh
 fi
 s package; bash $r/package_web.sh | tail -1
